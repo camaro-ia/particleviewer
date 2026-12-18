@@ -70,6 +70,12 @@ input[type=range]::-moz-range-thumb{width:26px;height:26px;border:0;border-radiu
 .pills{display:flex;gap:8px;margin-top:4px}
 .pill{flex:1;min-height:36px;border-radius:12px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);font-size:13px}
 .pill.on{background:rgba(255,255,255,.9);color:#05070d}
+.trk{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:8px}
+.tk{min-height:40px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);font-size:12px;display:flex;align-items:center;justify-content:center;gap:6px;color:var(--dim)}
+.tk.on{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.4);color:var(--ink)}
+.tk i{width:10px;height:10px;border-radius:50%;border:2px solid var(--c);flex:none}
+.tk i.f{background:var(--c);box-shadow:0 0 8px var(--c)}
+.sw2{font-weight:600}
 #spec{width:100%;height:44px;display:block;border-radius:10px;background:rgba(0,0,0,.25);margin-bottom:4px}
 .sw{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
 .swb{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;color:var(--dim);min-height:64px;justify-content:center}
@@ -93,7 +99,8 @@ input[type=range]::-moz-range-thumb{width:26px;height:26px;border:0;border-radiu
 {
 const $=id=>document.getElementById(id);
 const cv=$('cv'),cx=cv.getContext('2d');
-const S={gain:1.5,freq:120,width:1.5,shape:'sphere',fx:'expand',amt:1,pal:'neon',tab:'mic'};
+const S={gain:1.5,bands:[{on:true,freq:80,width:1.5,g:1},{on:false,freq:400,width:1.5,g:1},{on:false,freq:1500,width:1.5,g:1},{on:false,freq:7000,width:2,g:1}],sel:0,shape:'sphere',fx:'expand',amt:1,pal:'neon',tab:'mic'};
+const BC=['#5ee8ff','#ff5fd2','#ffd84a','#6dff9e'];
 
 /* ---------- palettes ---------- */
 const PALS={
@@ -189,18 +196,25 @@ function demoSpec(t){
     spec[i]=Math.min(255,v*255);
   }
 }
-let level=0,overall=0;
+let level=0;const lv=[0,0,0,0];let en=[0];
 function analyse(t){
   if(mode==='demo')demoSpec(t);
   else if(an){an.getByteFrequencyData(fbuf);spec=fbuf}
   else return;
-  const bin=sr/2048,lo=S.freq/Math.pow(2,S.width/2),hi=S.freq*Math.pow(2,S.width/2);
-  let a=Math.max(1,Math.floor(lo/bin)),b=Math.min(spec.length-1,Math.ceil(hi/bin)),s=0,n=0,o=0;
-  for(let i=a;i<=b;i++){s+=spec[i];n++}
-  for(let i=2;i<200;i++)o+=spec[i];
-  const v=Math.min(1.6,Math.pow((n?s/n:0)/255,1.3)*S.gain*1.6);
-  level+=(v-level)*(v>level?.55:.09);
-  overall+=((o/198/255)-overall)*.2;
+  const bin=sr/2048;let mx=0;en=[];
+  S.bands.forEach((B,k)=>{
+    let v=0;
+    if(B.on){
+      en.push(k);
+      const lo=B.freq/Math.pow(2,B.width/2),hi=B.freq*Math.pow(2,B.width/2);
+      let a=Math.max(1,Math.floor(lo/bin)),b=Math.min(spec.length-1,Math.ceil(hi/bin)),s=0,n=0;
+      for(let i=a;i<=b;i++){s+=spec[i];n++}
+      v=Math.min(1.6,Math.pow((n?s/n:0)/255,1.3)*S.gain*B.g*1.6);
+    }
+    lv[k]+=(v-lv[k])*(v>lv[k]?.55:.09);
+    if(B.on)mx=Math.max(mx,lv[k]);
+  });
+  level=mx;
 }
 
 /* ---------- render ---------- */
@@ -224,12 +238,13 @@ function render(){
     cx.fillStyle=`rgba(3,4,10,${.32-Math.min(.18,level*.12)})`;cx.fillRect(0,0,W,H);
     cx.globalCompositeOperation='lighter';
     const cy=Math.cos(rotY),sy=Math.sin(rotY),cxr=Math.cos(rX),sxr=Math.sin(rX);
-    const L=level*S.amt,sc=Math.min(W,H*.7)*.82,ox=W/2,oy=H*.4;
-    const shift=(t*.04+L*.25)%1;
-    cx.globalAlpha=Math.min(.95,.4+L*.45);
+    const Lg=level*S.amt,sc=Math.min(W,H*.7)*.82,ox=W/2,oy=H*.4;
+    const shift=(t*.04+Lg*.25)%1,ne=en.length;
+    cx.globalAlpha=Math.min(.95,.4+Lg*.45);
     for(let i=0;i<N;i++){
       px[i]+=(tx[i]-px[i])*.07;py[i]+=(ty[i]-py[i])*.07;pz[i]+=(tz[i]-pz[i])*.07;
       let x=px[i],y=py[i],z=pz[i];const q=ph[i];
+      const L=ne?lv[en[(((q*97.31)%1)*ne)|0]]*S.amt:0;
       const br=1+.03*Math.sin(t*1.5+q*6.28);
       if(S.fx==='expand'){
         const k=br+L*1.1*(.55+.45*Math.sin(q*12.5+t*4));
@@ -261,9 +276,14 @@ function drawSpec(){
   if(c.width!==w*dpr){c.width=w*dpr;c.height=h*dpr}
   const g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
   const fx=f=>Math.log(f/30)/Math.log(12000/30)*w,bin=sr/2048;
-  const lo=S.freq/Math.pow(2,S.width/2),hi=S.freq*Math.pow(2,S.width/2);
-  g.fillStyle='rgba(127,231,255,.18)';g.fillRect(fx(lo),0,fx(hi)-fx(lo),h);
-  g.fillStyle='rgba(255,255,255,.75)';
+  S.bands.forEach((B,k)=>{
+    if(!B.on&&k!==S.sel)return;
+    const lo=B.freq/Math.pow(2,B.width/2),hi=B.freq*Math.pow(2,B.width/2),x0=fx(lo),x1=fx(hi);
+    g.globalAlpha=B.on?(k===S.sel?.32:.16):.08;g.fillStyle=BC[k];g.fillRect(x0,0,x1-x0,h);
+    g.globalAlpha=B.on?.95:.35;g.fillRect(x0,0,x1-x0,2);
+    if(B.on){g.globalAlpha=.9;g.fillRect(x0,h-3-Math.min(1,lv[k])*(h-6),x1-x0,3)}
+  });
+  g.globalAlpha=1;g.fillStyle='rgba(255,255,255,.75)';
   for(let x=0;x<w;x+=3){const f=30*Math.pow(12000/30,x/w),i=Math.min(spec.length-1,Math.round(f/bin));const v=spec[i]/255*h;g.fillRect(x,h-v,2,v)}
 }
 
@@ -293,10 +313,12 @@ function panel(){
   const p=$('panel');let h='';
   if(S.tab==='mic')h=`<div class="row"><label for="gain">Ganancia</label><input id="gain" type="range" min="0" max="400" value="${Math.round(S.gain*100)}"><output id="og">${Math.round(S.gain*100)}%</output></div>
    <div class="row"><label>Nivel</label><div id="vu"><b></b></div><output></output></div>${srcLine()}`;
-  if(S.tab==='freq')h=`<canvas id="spec" aria-label="Espectro de audio con la banda elegida resaltada"></canvas>
-   <div class="row"><label for="freq">Frecuencia</label><input id="freq" type="range" min="0" max="1000" value="${vLog(S.freq)}"><output id="of">${fmtHz(S.freq)}</output></div>
-   <div class="row"><label for="wid">Rango</label><input id="wid" type="range" min="25" max="400" value="${Math.round(S.width*100)}"><output id="ow">${S.width.toFixed(1)} oct</output></div>
-   <div class="pills">${[['Graves',80,1.5],['Voz',900,2],['Agudos',7000,2]].map(([n,f,w])=>`<button class="pill" data-pre="${f},${w}">${n}</button>`).join('')}</div>`;
+  if(S.tab==='freq'){const B=S.bands[S.sel];h=`<div class="trk">${S.bands.map((b,k)=>`<button class="tk${k===S.sel?' on':''}" data-trk="${k}" aria-pressed="${k===S.sel}" aria-label="Pista ${k+1}, ${b.on?'activa':'apagada'}"><i style="--c:${BC[k]}" class="${b.on?'f':''}"></i>Pista ${k+1}</button>`).join('')}</div>
+   <canvas id="spec" aria-label="Espectro de audio con las pistas de frecuencia resaltadas"></canvas>
+   <div class="row"><label for="freq">Frecuencia</label><input id="freq" type="range" min="0" max="1000" value="${vLog(B.freq)}"><output id="of">${fmtHz(B.freq)}</output></div>
+   <div class="row"><label for="wid">Rango</label><input id="wid" type="range" min="25" max="400" value="${Math.round(B.width*100)}"><output id="ow">${B.width.toFixed(1)} oct</output></div>
+   <div class="row"><label for="bg">Mezcla</label><input id="bg" type="range" min="0" max="200" value="${Math.round(B.g*100)}"><output id="ob">${Math.round(B.g*100)}%</output></div>
+   <div class="pills"><button class="pill sw2${B.on?' on':''}" data-tog="1" aria-pressed="${B.on}">${B.on?'Activa':'Apagada'}</button>${[['Graves',80,1.5],['Voz',900,2],['Agudos',7000,2]].map(([n,f,w])=>`<button class="pill" data-pre="${f},${w}">${n}</button>`).join('')}</div>`}
   if(S.tab==='shape')h=`<div class="chips">${[['sphere','Esfera','sphere'],['cube','Cubo','cube'],['pyramid','Pirámide','pyr']].map(([k,n,i])=>`<button class="chip${S.shape===k?' on':''}" data-shape="${k}" aria-pressed="${S.shape===k}">${svg(i)}${n}</button>`).join('')}</div>`;
   if(S.tab==='fx')h=`<div class="chips">${[['expand','Expansión'],['concentrate','Concentración'],['random','Aleatorio']].map(([k,n])=>`<button class="chip${S.fx===k?' on':''}" data-fx="${k}" aria-pressed="${S.fx===k}">${svg(k)}${n}</button>`).join('')}</div>
    <div class="row"><label for="amt">Intensidad</label><input id="amt" type="range" min="0" max="200" value="${Math.round(S.amt*100)}"><output id="oa">${Math.round(S.amt*100)}%</output></div>`;
@@ -305,12 +327,13 @@ function panel(){
   $('tabs').innerHTML=TABS.map(([k,n])=>`<button class="tab${S.tab===k?' on':''}" data-tab="${k}" aria-pressed="${S.tab===k}">${svg(k)}${n}</button>`).join('');
   status();save();
 }
-function status(){$('status').textContent=`${{mic:'Micro',file:'Audio',demo:'Demo',none:'Sin audio'}[mode]} · ${fmtHz(S.freq)}`;$('dot').style.background=PALS[S.pal].s[0]}
+function status(){const a=S.bands.filter(b=>b.on);$('status').textContent=`${{mic:'Micro',file:'Audio',demo:'Demo',none:'Sin audio'}[mode]} · ${a.length===1?fmtHz(a[0].freq):a.length+' pistas'}`;$('dot').style.background=PALS[S.pal].s[0]}
 $('bar').addEventListener('input',e=>{
-  const id=e.target.id,v=+e.target.value;
+  const id=e.target.id,v=+e.target.value,B=S.bands[S.sel];
   if(id==='gain'){S.gain=v/100;$('og').textContent=v+'%'}
-  if(id==='freq'){S.freq=fLog(v);$('of').textContent=fmtHz(S.freq);status()}
-  if(id==='wid'){S.width=v/100;$('ow').textContent=S.width.toFixed(1)+' oct'}
+  if(id==='freq'){B.freq=fLog(v);$('of').textContent=fmtHz(B.freq);status()}
+  if(id==='wid'){B.width=v/100;$('ow').textContent=B.width.toFixed(1)+' oct'}
+  if(id==='bg'){B.g=v/100;$('ob').textContent=v+'%'}
   if(id==='amt'){S.amt=v/100;$('oa').textContent=v+'%'}
   save();
 });
@@ -320,7 +343,9 @@ $('bar').addEventListener('click',e=>{
   if(d.shape){S.shape=d.shape;setShape(S.shape)}
   if(d.fx)S.fx=d.fx;
   if(d.pal){S.pal=d.pal;buildSprites()}
-  if(d.pre){const[f,w]=d.pre.split(',');S.freq=+f;S.width=+w}
+  if(d.trk)S.sel=+d.trk;
+  if(d.tog)S.bands[S.sel].on=!S.bands[S.sel].on;
+  if(d.pre){const[f,w]=d.pre.split(','),B=S.bands[S.sel];B.freq=+f;B.width=+w;B.on=true}
   if(d.src){$('msg').textContent='';$('start').style.display='grid';return}
   panel();
 });
@@ -330,9 +355,15 @@ $('file').onchange=e=>{const f=e.target.files[0];if(f)useFile(f)};
 $('bDemo').onclick=useDemo;
 
 /* ---------- state across reloads ---------- */
-function save(){window.claude?.hot?.snapshot?.(()=>({...S}))}
+const KEY='particulas-v2';
+function save(){window.claude?.hot?.snapshot?.(()=>JSON.parse(JSON.stringify(S)));try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
 function start(d){
+  if(!d||!Object.keys(d).length){try{d=JSON.parse(localStorage.getItem(KEY)||'{}')}catch(e){d={}}}
   for(const k of Object.keys(S))if(d&&k in d&&typeof d[k]===typeof S[k])S[k]=d[k];
+  if(d&&typeof d.freq==='number')Object.assign(S.bands[0],{freq:d.freq,width:d.width||1.5,on:true});
+  if(!Array.isArray(S.bands)||S.bands.length!==4)S.bands=[0,1,2,3].map(k=>({on:k===0,freq:[80,400,1500,7000][k],width:1.5,g:1}));
+  S.bands.forEach(b=>{if(typeof b.g!=='number')b.g=1});
+  S.sel=Math.max(0,Math.min(3,S.sel|0));
   if(!PALS[S.pal])S.pal='neon';
   resize();buildSprites();setShape(S.shape);panel();
   cx.fillStyle='#03040a';cx.fillRect(0,0,W,H);
